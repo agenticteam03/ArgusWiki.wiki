@@ -1,0 +1,46 @@
+= Argus =
+''Agentic Server Operations''
+
+Argus is an AI agent for diagnosing and responding to application incidents in isolated Docker environments.
+
+The project aims to reduce detection and recovery times by combining monitoring, operational evidence, and documented recovery procedures. Recovery actions will follow defined permissions, require human approval where appropriate, and be recorded for auditing.
+
+== Project Status ==
+Planning and prototype design.
+
+== Team ==
+* Juan Jose Betancur
+* Juan Daniel Díaz
+* Luis Miguel Chaves
+
+== Initial Prototype ==
+The first prototype will demonstrate the following workflow:
+# Detect a controlled application failure.
+# Collect service status and relevant logs.
+# Diagnose the incident using an LLM and operational runbooks.
+# Execute an authorized recovery action.
+# Verify recovery or escalate the incident.
+# Record the actions and results.
+
+== Proposed Technology Stack ==
+* '''Backend:''' Python — proposed.
+* '''Agent orchestration:''' LangGraph — proposed.
+* '''Test environment:''' Docker — proposed.
+* '''Monitoring:''' Prometheus — under evaluation.
+* '''Language model:''' Qwen2.5-7B-Instruct — under evaluation.
+* '''Operational knowledge:''' Runbooks with RAG — proposed.
+* '''Fine-tuning:''' To be evaluated after baseline testing — not yet decided.
+* '''User interface:''' To be determined.
+* '''Storage:''' To be determined.
+
+== Documentation Roadmap ==
+* Problem Statement and Objectives
+* Prototype Scope
+* System Architecture
+* Setup and Execution
+* Operational Runbooks
+* Testing and Results
+* Technical Decisions
+
+== Project Resources ==
+Links to the project presentation, task board, and supporting references will be added as they become available.
