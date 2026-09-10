@@ -23,13 +23,14 @@ The first prototype will demonstrate the following workflow:
 # Record the actions and results.
 
 == Proposed Technology Stack ==
-* '''Backend:''' Python — proposed.
-* '''Agent orchestration:''' LangGraph — proposed.
-* '''Test environment:''' Docker — proposed.
-* '''Monitoring:''' Prometheus — under evaluation.
-* '''Language model:''' Qwen2.5-7B-Instruct — under evaluation.
-* '''Operational knowledge:''' Runbooks with RAG — proposed.
-* '''Fine-tuning:''' To be evaluated after baseline testing — not yet decided.
+* '''Backend:''' Python proposed.
+* '''Architecture:''' Under evaluation.
+* '''Agent orchestration:''' LangGraph proposed.
+* '''Test environment:''' Docker proposed.
+* '''Monitoring:''' Prometheus under evaluation.
+* '''Language model:''' Qwen2.5-7B-Instruct under evaluation.
+* '''Operational knowledge:''' Runbooks with RAG proposed.
+* '''Fine-tuning:''' To be evaluated after baseline testing  not yet decided.
 * '''User interface:''' To be determined.
 * '''Storage:''' To be determined.
 
