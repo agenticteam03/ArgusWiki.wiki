@@ -1,5 +1,3 @@
-# Prototype Scope
-
 ## Purpose
 
 Build and evaluate an AI agent that diagnoses a limited set of application failures and performs controlled recovery actions in an isolated Docker environment.
