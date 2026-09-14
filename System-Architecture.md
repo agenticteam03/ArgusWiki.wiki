@@ -1,5 +1,6 @@
 **Status:** Draft v0.1 — architecture decided, storage/memory and full incident coverage still open
 **Last updated:** 2026-09-14
+**Pattern:** React+HITL
 
 ```mermaid
 flowchart TD
