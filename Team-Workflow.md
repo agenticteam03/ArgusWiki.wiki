@@ -1,5 +1,3 @@
-# Team Workflow
-
 ## How we write user stories
 
 Each backlog item follows a simple three-part structure:
