@@ -9,7 +9,7 @@ flowchart TD
 
     subgraph Agent [Agent - Python]
         D --> E[Evidence collector<br/>state + logs]
-        E --> F[Orchestrator<br/>LangGraph]
+        E --> F[Framework<br/>LangGraph]
         F --> G[Diagnosis<br/>Qwen2.5-7B + runbooks/RAG]
     end
 
