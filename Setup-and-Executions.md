@@ -2,6 +2,8 @@
 
 ## Overview
 
+Refer to: [Monitoring Architecture] (https://github.com/agenticteam03/Agent/wiki/Technical-Decisions#monitoring-architecture)
+
 At this stage, Argus receives monitoring events through an HTTP webhook sent by Alertmanager.
 
 ```text
