@@ -27,8 +27,8 @@ The first prototype will demonstrate the following workflow:
 * '''Backend:''' Python proposed.
 * '''Architecture:''' ReACt - Human in the Loop.
 * '''Agentic framework:''' LangGraph proposed.
-* '''Test environment:''' Docker proposed.
-* '''Monitoring:''' Prometheus under evaluation.
+* '''Test environment:''' Docker in linux.
+* '''Monitoring:''' Prometheus, cadvisor, alertmanager, node-exporter.
 * '''Language model:''' Qwen2.5-7B-Instruct under evaluation.
 * '''Operational knowledge:''' Runbooks with RAG proposed.
 * '''Fine-tuning:''' To be evaluated after baseline testing  not yet decided.
