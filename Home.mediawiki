@@ -19,17 +19,16 @@ The first prototype will demonstrate the following workflow:
 # Detect a controlled application failure.
 # Collect service status and relevant logs.
 # Diagnose the incident using an LLM and operational runbooks.
-# Execute an authorized recovery action.
-# Verify recovery or escalate the incident.
-# Record the actions and results.
+# Record the results.
 
 == Proposed Technology Stack ==
-* '''Backend:''' Python proposed.
+* '''Backend:''' Python.
 * '''Architecture:''' ReACt - Human in the Loop.
-* '''Agentic framework:''' LangGraph proposed.
+* '''Agentic framework:''' LangGraph.
 * '''Test environment:''' Docker in linux.
-* '''Monitoring:''' Prometheus, cadvisor, alertmanager, node-exporter.
-* '''Language model:''' Qwen2.5-7B-Instruct under evaluation.
+* '''Monitoring:''' Prometheus, cAdvisor, Alertmanager, node-exporter.
+* '''Language model:''' Qwen2.5-7B-Instruct under evaluation. gpt-oss-20b Optional; last resource: OpenAI API KEY .
+
 * '''Operational knowledge:''' Runbooks with RAG proposed.
 * '''Fine-tuning:''' To be evaluated after baseline testing  not yet decided.
 * '''User interface:''' To be determined.
