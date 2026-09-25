@@ -84,14 +84,14 @@ For any user story, task, or software increment to be considered **Done** in our
 
 ## 1. Peer Review & Code Review
 
-* **Assigned Reviewer:** Every Pull Request (PR) or delivery must be assigned to and approved by **at least 1 team member** other than the developer who worked on the task.
+* **Assigned Reviewer:** Every Pull Request must be assigned to and approved by **at least 1 team member** other than the developer who worked on the task.
 * **Approval Criteria:** The reviewer must verify that the code meets all user story requirements, does not break existing functionality, and adheres to the project's technical standards.
 * **Comment Resolution:** All comments, findings, or requested changes raised during the review process must be addressed and resolved prior to merging.
 
 ## 2. Technical Quality & Implementation
 
 * **Acceptance Criteria:** The implemented feature meets 100% of the acceptance criteria specified in the ticket or user story.
-* **Architecture & Patterns:** The code respects the design patterns agreed upon by the team (e.g., *Ports & Adapters* / Hexagonal Architecture).
+* **Architecture & Patterns:** The code respects the design patterns agreed upon by the team (*Ports & Adapters / ReACt / Human in the Loop*).
 * **Error Handling & Logging:** Input validation, relevant exception handling, and sufficient logging are included to ensure traceability in monitoring and diagnostic environments.
 
 ## 3. Testing & Functional Validation
