@@ -75,3 +75,37 @@ Docker Containers ─────► Argus via Prometheus MCP (Under evaluation)
 **Alertmanager** receives firing alerts from Prometheus and sends them to Argus through an HTTP webhook.
 
 **Argus** uses the alert as the incident trigger and queries Prometheus (Docker to be evaluated) through MCP to collect additional diagnostic evidence.
+
+---
+
+# Definition of Done (DoD)
+
+For any user story, task, or software increment to be considered **Done** in our project, it must strictly satisfy all the criteria outlined below.
+
+## 1. Peer Review & Code Review
+
+* **Assigned Reviewer:** Every Pull Request (PR) or delivery must be assigned to and approved by **at least 1 team member** other than the developer who worked on the task.
+* **Approval Criteria:** The reviewer must verify that the code meets all user story requirements, does not break existing functionality, and adheres to the project's technical standards.
+* **Comment Resolution:** All comments, findings, or requested changes raised during the review process must be addressed and resolved prior to merging.
+
+## 2. Technical Quality & Implementation
+
+* **Acceptance Criteria:** The implemented feature meets 100% of the acceptance criteria specified in the ticket or user story.
+* **Architecture & Patterns:** The code respects the design patterns agreed upon by the team (e.g., *Ports & Adapters* / Hexagonal Architecture).
+* **Error Handling & Logging:** Input validation, relevant exception handling, and sufficient logging are included to ensure traceability in monitoring and diagnostic environments.
+
+## 3. Testing & Functional Validation
+
+* **Local / Environment Validation:** The developer has tested the functionality in their local environment (or test server), ensuring it executes without unexpected errors.
+* **Integration Testing:** Correct communication between affected components has been verified (e.g., connectivity between FastAPI, Alertmanager, Ollama server, or LLM client).
+
+## 4. Configuration & Documentation
+
+* **Code / API Documentation:** New or modified endpoints must include clear specifications (e.g., data types, expected responses, or in-code docstrings).
+* **Environment Variables:** If the task introduces new environment variables or server configurations, these must be documented in the sample configuration file (e.g., `.env.example` or setup documentation).
+* **Project Documentation:** Architecture, analysis, or research tasks (*Spikes*) must include a summary or an updated document attached to the repository.
+
+## 5. Integration & Board Status
+
+* **Merge to Main Branch:** The Pull Request has been merged into the corresponding primary branch (`main` / `develop`) without conflicts.
+* **Board Update:** The task card has been updated on the project board and formally moved to **Done / Completed**.
