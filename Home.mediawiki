@@ -10,7 +10,7 @@ Planning and prototype design.
 Sprint 1
 
 == Team ==
-* Juan Jose Betancur
+* Juan José Betancur
 * Juan Daniel Díaz
 * Luis Miguel Chaves
 
