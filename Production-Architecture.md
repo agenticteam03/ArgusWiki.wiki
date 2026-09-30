@@ -21,7 +21,7 @@ Argus is not the monitoring system (Prometheus is), the LLM never holds executio
 
 1. The LLM may propose an action; it never has the authority to execute it.
 2. A refusal is an observation, not a crash.
-3. A trigger starts an investigation; it never bypasses detection or safety.
+3. Any trigger can start an investigation, including a person asking about a problem they see. Alerts, manual checks and schedules go through detection first; a symptom reported by an operator can start a read-only investigation even when no detector confirms it. No trigger bypasses policy or safety.
 4. A successful command is not recovery until fresh evidence confirms it.
 5. A human approves one frozen proposal, not an intention. Any change needs a new approval.
 6. When Argus cannot tell whether an action happened, it escalates to a human instead of acting again.
@@ -134,7 +134,8 @@ detect ─▶ recall ─▶ reason ─▶ act ──(read tool)─────�
                                         execute_write ─▶ verify ─▶ record
 ```
 
-- **Detection first.** A healthy target ends the run with no model call. Stale or unavailable metrics fail closed as `undiagnosable`.
+- **Detection first.** For alerts, manual checks and schedules, a healthy target ends the run with no model call. Stale or unavailable metrics fail closed as `undiagnosable`.
+- **Operator-reported symptoms.** An authenticated operator can describe a problem no alert reports (for example "the app cannot reach its database"). Argus investigates it even if no detector fires, but read-only: the symptom enters the context as evidence, remediation is not offered, and the token budget is half of the normal one. If a detector confirms a class during the run, the normal flow applies.
 - **Budgets are enforced in code**, not by the model: steps per incident, tokens per incident and a global daily cost.
 - **Context assembly** has a fixed budget per block, keeps provenance for every piece of evidence and drops blocks in a documented order. Nothing is truncated silently.
 - **One redactor** removes secrets from everything that goes to the model or to a view.

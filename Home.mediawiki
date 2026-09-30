@@ -19,8 +19,8 @@ Sprint 2. Last updated: 2026-09-30.
 * Luis Miguel Chaves
 
 == What Argus does today ==
-# Receives an alert through an authenticated webhook, a manual request or a schedule, and stores it durably.
-# Detects deterministically, from fresh metrics, whether there is an incident and of which class. A healthy target ends here, with no model call.
+# Receives an alert through an authenticated webhook, a manual request, a schedule, or a problem reported by a user, and stores it durably.
+# Detects deterministically, from fresh metrics, whether there is an incident and of which class. A healthy target ends here, with no model call, except when a user reported a problem: then Argus investigates it read-only.
 # Recalls the relevant runbook passages and similar past incidents.
 # Gathers more evidence through read-only tools (container state, logs, inspect, host and network probes) chosen by the model under policy.
 # Concludes with a diagnosis or escalates with the evidence.
@@ -48,7 +48,8 @@ Supported incident classes: OOM restart loop (RB-002) and failed health check (R
 * [[Production Architecture]] (reference design and rules)
 * [[System Architecture]] (the system as built today)
 * [[Technical Decisions]] (user stories, estimation, monitoring, decisions taken, Definition of Done)
-* [[Setup and Executions]]
+* [[Running Argus]] (how to start Argus, trigger an investigation and read the result)
+* [[Setup and Executions]] (Alertmanager integration guide)
 * Operational Runbooks (to be added)
 * Testing and Results (to be added)
 
