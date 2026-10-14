@@ -2,7 +2,7 @@
 
 **Last updated:** 2026-10-14. This page replaces the Sprint 2 guide for the first webhook receiver; that version is in the page history.
 
-See also: [Monitoring Architecture](https://github.com/agenticteam03/Agent/wiki/Technical-Decisions#monitoring-architecture) and [[Running Argus]].
+See also: [Monitoring Architecture](https://github.com/agenticteam03/ArgusWiki/wiki/Technical-Decisions#monitoring-architecture) and [[Running Argus]].
 
 ## Overview
 

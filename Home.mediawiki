@@ -55,4 +55,4 @@ Enabled classes: container restart loop, failed health check, unavailable depend
 == Project Resources ==
 * Code: https://github.com/agenticteam03/argus_production
 * Task board: https://github.com/orgs/agenticteam03/projects/2
-* Backlog issues: https://github.com/agenticteam03/Agent/issues
+* Backlog issues: https://github.com/agenticteam03/ArgusWiki/issues
