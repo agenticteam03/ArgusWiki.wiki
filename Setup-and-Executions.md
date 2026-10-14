@@ -1,372 +1,68 @@
-# Argus Alertmanager Integration | Usage Guide
+# How alerts reach Argus (v1.8)
+
+**Last updated:** 2026-10-14. This page replaces the Sprint 2 guide for the first webhook receiver; that version is in the page history.
+
+See also: [Monitoring Architecture](https://github.com/agenticteam03/Agent/wiki/Technical-Decisions#monitoring-architecture) and [[Running Argus]].
 
 ## Overview
 
-Refer to: [Monitoring Architecture] (https://github.com/agenticteam03/Agent/wiki/Technical-Decisions#monitoring-architecture)
-
-At this stage, Argus receives monitoring events through an HTTP webhook sent by Alertmanager.
+Between the two VMs only port 22 is open, so this deployment uses the transport profile `restricted-ssh` (ACR-0003): **Argus pulls the alerts**. Nothing on vm-166 sends anything to vm-095.
 
 ```text
-Alertmanager
-    |
-    | HTTP POST
-    v
-Argus
-/api/v1/alerts
+Prometheus (per host) ──alert rules──► Alertmanager (per host, 127.0.0.1 only, empty receiver)
+                                              ▲
+                                              │ GET /api/v2/alerts?active=true  every 60 s
+                                              │ (vm-166 through argus-v18-tunnel, port 18091)
+                                     argus-v18-scheduler on vm-095
+                                              │
+                                              ▼
+                        PostgreSQL: a new incident, or an occurrence on the open one
+                                              │
+                                              ▼
+                                  argus-v18-worker investigates
 ```
 
-Argus currently acts only as the receiver of alert events. It does not perform automatic remediation yet.
+## Configuration in the repository
 
-## Argus Endpoint
+| File | What it holds |
+|---|---|
+| `deploy/monitoring/alerts.yml` | The alert rules, one per enabled class plus platform rules |
+| `deploy/monitoring/alertmanager.yml` | Grouping by `alertname`, `argus_host` and `container`; the only receiver is empty (`argus-pull`) |
+| `deploy/monitoring/prometheus-vm-095.yml`, `prometheus-vm-166.yml` | Scrape jobs and the `argus_host` label per host |
+| `deploy/scheduler/schedules.yaml` | `reconcile_firing_alerts` (every 60 s) and the monitoring heartbeat; scheduled checks (none enabled by default) |
+| `config/inventory.yaml` | Each host's `alertmanager` endpoint |
 
-Argus exposes:
+## Alert rules
 
-```http
-POST /api/v1/alerts
+| Alert | Fires when | Class / runbook |
+|---|---|---|
+| `ContainerRestartLoop` | a container restarts 3 or more times in 10 minutes | `container_restart_loop` (RB-001, RB-008) |
+| `ContainerUnhealthy` | a container's health check fails for 1 minute | `health_check_failed` (RB-002) |
+| `DependencyProbeFailed` | a declared dependency probe fails for 1 minute | `dependency_unavailable` (RB-003) |
+| `DbConnectionsExhausted` | ordinary database slots above 90 % for 5 minutes | `postgresql_connection_exhaustion` (RB-004) |
+| `HostDiskPressure` | a real filesystem above 90 % for 5 minutes | `disk_pressure` (RB-005) |
+| `ContainerCpuThrottled` | a container throttled at its CPU quota for 5 minutes | `cpu_saturation` (RB-006) |
+| `HttpGatewayErrors` | half or more of the probes through a declared proxy fail for 2 minutes | `nginx_upstream_failure` (RB-015) |
+| `ArgusScrapeTargetDown`, `ArgusScrapeTargetMissing` | an Argus scrape target is down, or a job has no series at all | `monitoring_blind_spot` (RB-014) |
+| `ArgusMonitoringHeartbeat` | always, while the host's Prometheus evaluates rules | heartbeat only, never an investigation (ACR-0009) |
+
+## What Argus does with an alert
+
+1. **Identity.** Each alert is keyed by `fingerprint + startsAt` (milliseconds). The same alert seen again only updates `last_seen_at`; it never starts a second investigation.
+2. **Correlation.** A firing alert on the target and class of an open incident, or of the incident of the same episode, is attached to it as an `alert_occurrence` (ACR-0004).
+3. **Resolution.** When an alert stops firing, the occurrence is marked resolved (ACR-0005). While a host's heartbeat is missing, nothing on that host is resolved.
+4. **Heartbeat.** If a host's heartbeat is older than 180 s, alerts on that host are not resolved; after another 300 s Argus opens a "host monitoring unavailable" incident.
+
+## Check it
+
+On vm-095:
+
+```sh
+sudo docker logs --since 5m argus-v18-scheduler 2>&1 | tail -20                # one reconcile pass per minute
 ```
 
-Current development URL:
+To prove the whole path, run a scenario (for example SC-01) with the runner: the incident must appear with `trigger=alert` without anyone asking (see [[Running Argus]]).
 
-```text
-http://ARGUS_IP:8000/api/v1/alerts
-```
+## The webhook (push profile)
 
-Health endpoint:
-
-```http
-GET /health
-```
-
-Expected response:
-
-```json
-{"status":"ok"}
-```
-
-## Start the Argus Receiver
-
-On the Argus VM:
-
-```bash
-cd ~/argus
-source .venv/bin/activate
-uvicorn main:app --host 0.0.0.0 --port 8000
-```
-
-Uvicorn should report:
-
-```text
-Uvicorn running on http://0.0.0.0:8000
-```
-
-## Test Connectivity
-
-From the monitoring server:
-
-```bash
-curl http://ARGUS_IP:8000/health
-```
-
-Expected response:
-
-```json
-{"status":"ok"}
-```
-
-If it does not respond, verify that Argus is running, port `8000` is listening, the VM firewall allows the connection, and the cloud/network rules allow TCP `8000` from the monitoring server.
-
-## Alertmanager Webhook Configuration
-
-Example `alertmanager.yml`:
-
-```yaml
-global:
-
-route:
-  receiver: argus
-
-receivers:
-  - name: argus
-    webhook_configs:
-      - url: "http://ARGUS_IP:8000/api/v1/alerts"
-        send_resolved: true
-        timeout: 10s
-```
-
-`send_resolved: true` makes Alertmanager notify Argus both when an alert starts and when it is resolved.
-
-## Webhook Payload
-
-Alertmanager sends a JSON payload similar to:
-
-```json
-{
-  "receiver": "argus",
-  "status": "firing",
-  "alerts": [
-    {
-      "status": "firing",
-      "labels": {
-        "alertname": "ContainerHighCPU",
-        "instance": "cadvisor:8080",
-        "severity": "warning"
-      },
-      "annotations": {
-        "summary": "Container CPU usage is high"
-      },
-      "startsAt": "2026-09-20T17:10:47.26Z",
-      "endsAt": "0001-01-01T00:00:00Z",
-      "fingerprint": "1fcbac28db014880"
-    }
-  ]
-}
-```
-
-Important fields:
-
-- `status`: current alert state.
-- `alerts`: list of alerts in the notification.
-- `labels`: identifiers and metadata.
-- `annotations`: human-readable context.
-- `startsAt`: when the alert started.
-- `endsAt`: when the alert ended, if resolved.
-- `fingerprint`: unique identifier useful for deduplication.
-
-## Alert States
-
-### Firing
-
-```json
-"status": "firing"
-```
-
-The condition is active. Argus should create or update an incident.
-
-### Resolved
-
-```json
-"status": "resolved"
-```
-
-The condition is no longer active. Argus should update the existing incident instead of creating a new one.
-
-## HTTP 200 OK
-
-When Argus logs:
-
-```text
-POST /api/v1/alerts HTTP/1.1 200 OK
-```
-
-this does not mean the alert is resolved.
-
-It only means Argus successfully received and accepted the HTTP request.
-
-The real alert state is the `status` field inside the webhook payload.
-
-## Manual Test
-
-```bash
-curl -X POST http://ARGUS_IP:8000/api/v1/alerts   -H "Content-Type: application/json"   -d '{
-    "status": "firing",
-    "alerts": [
-      {
-        "status": "firing",
-        "labels": {
-          "alertname": "TestAlert",
-          "instance": "demo"
-        },
-        "annotations": {
-          "summary": "Manual test alert"
-        },
-        "fingerprint": "manual-test-001"
-      }
-    ]
-  }'
-```
-
-Expected response:
-
-```json
-{"status":"received"}
-```
-
-## Idempotency
-
-Alertmanager may deliver the same alert more than once.
-
-Argus should use the alert `fingerprint` as the primary deduplication key.
-
-```text
-Same fingerprint
-      |
-      v
-Update existing incident
-Do not create a duplicate
-```
-
-This becomes important when retries and repeated notifications are processed.
-
-## Basic Troubleshooting
-
-Verify Argus locally:
-
-```bash
-curl http://localhost:8000/health
-```
-
-Verify it is listening externally:
-
-```bash
-sudo ss -ltnp | grep 8000
-```
-
-Expected:
-
-```text
-0.0.0.0:8000
-```
-
-Then test from the monitoring server:
-
-```bash
-curl http://ARGUS_IP:8000/health
-```
-
-Also verify the Alertmanager configuration contains the correct Argus URL and check the Argus/Uvicorn terminal for incoming requests.
-
-## Current Responsibility
-
-At this stage, the integration does only:
-
-```text
-Receive alert
-    |
-    v
-Parse HTTP POST
-    |
-    v
-Return HTTP 200
-```
-
-The next step is to connect this inbound adapter to Argus's incident-management layer so alerts can be persisted and deduplicated by `fingerprint`.
-
----
-
-## Prometheus Alert Rules
-
-Prometheus alert rules are currently stored on the monitoring VM at:
-
-```text
-/opt/argus-lab/monitoring/alerts.yml
-```
-
-Example:
-
-```yaml
-groups:
-  - name: docker-alerts
-    rules:
-
-      - alert: PrometheusTargetDown
-        expr: up == 0
-        for: 30s
-        labels:
-          severity: warning
-        annotations:
-          summary: "A Prometheus target is down"
-
-      - alert: ContainerHighMemory
-        expr: container_memory_working_set_bytes{name!=""} > 500 * 1024 * 1024
-        for: 2m
-        labels:
-          severity: warning
-        annotations:
-          summary: "Container memory usage is above 500 MB"
-
-      - alert: ContainerHighCPU
-        expr: rate(container_cpu_usage_seconds_total{name!=""}[2m]) > 0.8
-        for: 30s
-        labels:
-          severity: warning
-        annotations:
-          summary: "Container CPU usage is high"
-```
-
-### Load the rules in Prometheus
-
-In `prometheus.yml`:
-
-```yaml
-rule_files:
-  - /etc/prometheus/alerts.yml
-```
-
-In `compose.yml`, under the Prometheus service:
-
-```yaml
-volumes:
-  - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
-  - ./alerts.yml:/etc/prometheus/alerts.yml:ro
-```
-
-### Validate the rules
-
-Before reloading Prometheus:
-
-```bash
-docker exec prometheus promtool check rules /etc/prometheus/alerts.yml
-```
-
-Expected:
-
-```text
-SUCCESS
-```
-
-### Reload the configuration
-
-For the current lab setup:
-
-```bash
-cd /opt/argus-lab/monitoring
-docker compose restart prometheus
-```
-
-### Verify loaded rules
-
-```bash
-curl -s http://localhost:9090/api/v1/rules | \
-  jq '.data.groups[] | {name: .name, rules: [.rules[].name]}'
-```
-
-### Alert states
-
-A rule can move through these states:
-
-```text
-inactive
-   |
-   v
-pending
-   |
-   | condition remains true for the configured `for` duration
-   v
-firing
-   |
-   | condition becomes false
-   v
-resolved / inactive
-```
-
-- `pending`: the condition is true, but the `for` duration has not elapsed yet.
-- `firing`: the condition has remained true long enough and should be notified.
-- `resolved`: the condition is no longer true.
-
-Alertmanager receives notifications once the alert is in the `firing` state, and can also notify Argus when it is resolved if:
-
-```yaml
-send_resolved: true
-```
-
-is enabled in the Alertmanager webhook configuration.
+`POST /api/v1/alerts` still exists on the agent's internal port 8001 (bearer token, the same `fingerprint + startsAt` idempotency). It is not published and not used in `restricted-ssh`. If the hosts ever share a private network (`private-network` profile), Alertmanager gets a webhook receiver and the pull is switched off, without duplicating incidents.

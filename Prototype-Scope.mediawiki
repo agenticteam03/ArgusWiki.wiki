@@ -1,5 +1,7 @@
 = Prototype Scope =
 
+''Historical page: this was the scope of the first prototype (Sprints 1 and 2). The current system is read-only and is described in [[System Architecture]] and [[Production Architecture]]; restarting containers and human approval are not part of the current release.''
+
 == Purpose ==
 
 Build and evaluate an AI agent that diagnoses a limited set of application failures and performs controlled recovery actions in an isolated Docker environment.

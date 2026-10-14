@@ -1,177 +1,132 @@
-**Status:** Reference architecture, adopted 2026-09-28. Implemented and deployed on two hosts on 2026-09-29 with the write gate closed.
-**Last updated:** 2026-09-30
-**Pattern:** Hexagonal (ports and adapters) + ReAct loop + Human in the Loop
-**Full specification:** `ARGUS-production-architecture.md` in the `ArgusAgent` repository. This page is a summary; the specification wins when they differ.
+**Status:** reference architecture v1.8.10 (base 1.8.0 of 2026-09-30, changed since only through accepted ACRs). Implemented on two VMs, read-only release.
+**Last updated:** 2026-10-14
+**Pattern:** hexagonal (ports and adapters) core + fixed LangGraph safety skeleton + registered incident classes and strategies
+**Full specification:** `brain/architecture/ARCHITECTURE.md` in [argus_production](https://github.com/agenticteam03/argus_production). This page is a summary; the specification wins when they differ. It changes only through an Architecture Change Record (ACR) in `brain/architecture/changes/`.
 
-[[System Architecture]] shows the system as it is built today; this page is the design and the rules it follows.
+[[System Architecture]] shows what runs today; this page is the design and the rules it follows.
 
 ## What Argus is
 
-Argus is an incident-investigation and supervised-remediation agent for containerized workloads. When an alert fires, an operator asks, or a schedule ticks, Argus:
+Argus is a general SRE incident-diagnosis agent for servers and their containers. Its core is a fixed safety skeleton; its reach grows by **registering** incident classes, capabilities and diagnostic strategies, never by redesigning the core.
 
-1. **Detects** deterministically, from fresh metrics, whether an incident exists and of which class.
-2. **Recalls** similar past incidents and the relevant runbook passages.
-3. **Reasons** with an LLM that gathers extra evidence through narrow, read-only diagnostic tools.
-4. **Proposes** a remediation, which runs only after policy checks, explicit human approval and a re-check just before execution.
-5. **Verifies** recovery against fresh evidence and **records** everything in durable, append-only audit.
+When an alert fires, a schedule ticks or an operator asks, Argus:
 
-Argus is not the monitoring system (Prometheus is), the LLM never holds execution authority, and the only remediation in scope is restarting a policy-approved container.
+1. **Detects** deterministically, from fresh metrics, whether an incident exists and which registered class it belongs to.
+2. **Recalls** the relevant runbook passages (and, later, similar past incidents).
+3. **Investigates** with the strategy of that class: a fixed evidence plan, an LLM that requests narrow read-only capabilities, or both.
+4. **Concludes** with a diagnosis or **escalates** to a human with the evidence.
+5. **Records** the incident, its evidence, every decision and every read in durable, insert-only audit.
+
+Proposing and executing remediations is part of the design, but **no write capability is released in v1.8**: Argus is read-only and humans remediate.
 
 ## Non-negotiable rules
 
 1. The LLM may propose an action; it never has the authority to execute it.
-2. A refusal is an observation, not a crash.
-3. Any trigger can start an investigation, including a person asking about a problem they see. Alerts, manual checks and schedules go through detection first; a symptom reported by an operator can start a read-only investigation even when no detector confirms it. No trigger bypasses policy or safety.
-4. A successful command is not recovery until fresh evidence confirms it.
-5. A human approves one frozen proposal, not an intention. Any change needs a new approval.
-6. When Argus cannot tell whether an action happened, it escalates to a human instead of acting again.
-7. Audit may never be skipped. Telemetry may be dropped.
+2. No write capability ever executes without the explicit approval of an authenticated human.
+3. A peer agent never holds write authority.
+4. Every capability invocation passes through one guarded entry point, `InvokeCapability`.
+5. A refusal is an observation, not a crash.
+6. A trigger starts an investigation; it never bypasses detection or safety.
+7. No diagnosis is claimed for an incident that matches no registered class.
+8. A successful command is not recovery until fresh evidence confirms it.
+9. A human approves one frozen proposal, not an intention.
+10. When Argus cannot tell whether an action happened, it escalates instead of acting again.
+11. Audit may never be skipped. Telemetry may be dropped.
 
-## Supported incident classes
+## Key ideas
 
-| Detector class | Runbook | Typical remediation | State |
-|---|---|---|---|
-| `oom_restart_loop` | RB-002 | restart the affected container, if policy permits | implemented |
-| `health_check_failed` | RB-003 | diagnose from logs and inspect; restart only if policy permits | implemented, runbook in draft |
-| `dependency_unavailable` | RB-004 | diagnose the unreachable dependency; never restart the dependent service | pending |
+| Idea | Meaning |
+|---|---|
+| Fixed safety skeleton | Every investigation runs `detect → recall → investigate ⇄ act → record`; growth is registered around it |
+| One guarded tool entry point | `InvokeCapability`: validate → budget → audit → policy → provider → redact → store evidence → audit result |
+| Host-qualified targets | A target is always `host/kind:name`, for example `vm-166/container:argus-lab-api`; the same name on two hosts is two targets |
+| Inventory | Hosts, executors, targets and dependencies come from `config/inventory.yaml` |
+| Executors resolved per host | `executor + target host` gives the endpoint and credential; never fall back to another host |
+| Evidence stored once | Insert-only evidence and audit records with host, executor and SHA-256 |
+| Policy as data | `config/policy.yaml`: tool level, per-capability limits, inspection policy, write gate (empty) |
+| Deterministic before AI | A healthy check, an unsupported report or stale metrics make no model call |
+
+## Incident classes
+
+A class describes a **symptom** the metrics show, not a cause; the cause is what the investigation finds. Each class is an `IncidentClassSpec`: a pure detector, its signals, runbooks, a strategy, tool tags and budgets. The architecture lists 20 classes aligned with the runbook library v1.1.0 (RB-001 to RB-021). **Eight are enabled** (see [[System Architecture]]); a class is enabled only when its detector exists, its scenario passes on the VMs and the §21.2 evaluation passes for it.
+
+| Situation | Outcome | Model call |
+|---|---|---|
+| Nothing is wrong | `no_incident` | no |
+| Something is reported but no class matches | `unsupported_escalated` after a fixed evidence pack; no diagnosis claimed | no |
+| Metrics stale or missing | `undiagnosable`, escalated | no |
+| A class matches | the class strategy concludes or escalates | yes, except `baseline` and `evidence_pack` |
+
+**Strategies:** `model_loop` (the model chooses each read), `confirm_then_reason` (fixed confirming reads, then the model; ACR-0007), `baseline` (deterministic, used where it matches or beats the model; D-003) and `evidence_pack` (fixed reads, no model).
 
 ## Architectural style
 
-Three extension mechanisms that must not be mixed:
-
 | Mechanism | Answers | Examples |
 |---|---|---|
-| Use case + driving adapter | "The outside world starts or queries Argus." | Alertmanager webhook, manual HTTP/CLI, scheduler |
-| Port + adapter | "Argus code deterministically needs this dependency." | metrics, LLM, knowledge, memory, audit, notification |
-| Capability under policy | "The model asked for this named operation. Is it permitted?" | logs, inspect, probes, restart |
+| Use case + driving adapter | "The outside world starts or queries Argus." | HTTP API, CLI, scheduler, alert pull, worker |
+| Port + adapter | "Argus code deterministically needs this dependency." | metrics, LLM, knowledge, inventory, store, audit |
+| Capability under policy | "The model asked for this named operation. Is it permitted?" | container logs, host probes, network checks, database health |
 
-Rule of thumb: **the outside world starts a use case; our code calls a port; the model requests a capability.**
-
-```mermaid
-flowchart TD
-    INB["Driving adapters: HTTP / CLI / scheduler / worker"] --> APP[application]
-    APP --> DOM[domain]
-    APP --> PORTS[ports]
-    APP --> POL[policy]
-    ORCH["orchestration + LangGraph"] --> DOM
-    ORCH --> PORTS
-    ORCH --> POL
-    ORCH --> DET[detectors]
-    ORCH --> HARNESS["model-tool harness"]
-    OUT[adapters/outbound] --> PORTS
-    HARNESS --> CAT[ToolCatalogue]
-    CAT --> MCP["tooling/mcp (stdio)"]
-    MCP --> CAP[capabilities/registry]
-```
-
-The dependency rules are enforced by import-boundary tests: the domain imports no framework, the application layer never imports LangGraph, FastAPI or MCP, and `infrastructure/wiring.py` is the only module that assembles concrete adapters.
+Rule of thumb: **the outside world starts a use case; our code calls a port; the model requests a capability.** Import-boundary tests keep the domain free of frameworks, and the application layer never imports LangGraph, FastAPI or MCP.
 
 ## Deployment topology
 
-Exactly two servers, connected only by a WireGuard tunnel. Nothing is exposed to the public Internet.
+Two VMs. Between them only port 22 is open, so the transport profile is **`restricted-ssh`** (ACR-0003).
 
-| Host | Runs | Why |
-|---|---|---|
-| **Host A, Agent** | `argus-api`, `argus-worker`, `argus-scheduler`, PostgreSQL | Argus and its incident history survive a failure of the target host. |
-| **Host T, Target + Monitoring** | monitored workloads, Prometheus, Alertmanager, node-exporter, cAdvisor, argus-exporter, Docker gateways, host and network probes | Monitoring stays beside what it observes; probes see the target's real context. |
+| Host | Runs |
+|---|---|
+| **Host A, `vm-095`** | API, worker (with its MCP tools process), scheduler, PostgreSQL, the SSH tunnel sidecar, the UI edge; plus its own gateway, probes and monitoring as a light target host |
+| **Host T, `vm-166`** | Lab workloads; Argus-owned read gateway, host, network and DB probes, exporter, node-exporter, cAdvisor, Prometheus and Alertmanager, all listening on `127.0.0.1` only |
 
-```mermaid
-flowchart TB
-    HUMAN[Operator / Approver]
-    MODEL["Models under evaluation: gpt-oss-20b / gpt-5.6-luna"]
-
-    subgraph T["Host T — Target + Monitoring"]
-      APP["workloads / lab-victim"]
-      EXP["node-exporter / cAdvisor / argus-exporter"]
-      PROM[Prometheus]
-      AM[Alertmanager]
-      READ[docker-read-gateway]
-      RESTART[docker-restart-gateway]
-      PROBES["host-probe / network-probe"]
-      EXP --> PROM
-      PROM --> AM
-      PROBES --> APP
-    end
-
-    subgraph A["Host A — Agent"]
-      API[argus-api]
-      WORK[argus-worker]
-      MCPS["MCP tools server (stdio child)"]
-      SCHED[argus-scheduler]
-      PG[(PostgreSQL)]
-      API --- PG
-      WORK --- PG
-      SCHED --> API
-      WORK -->|stdio MCP| MCPS
-    end
-
-    AM -->|authenticated webhook over WireGuard| API
-    WORK -->|WireGuard| PROM
-    MCPS -->|WireGuard| READ
-    MCPS -->|WireGuard| PROBES
-    WORK -. "after write gate only" .-> RESTART
-    WORK --> MODEL
-    HUMAN --> API
-```
-
-Two paths cross the tunnel and they are different responsibilities:
-
-- **Trigger path:** Alertmanager on T posts to `POST /api/v1/alerts` on A. It is an inbound adapter. Argus answers 2xx only after the alert is stored durably; the worker investigates later.
-- **Evidence path:** the worker on A queries Prometheus on T through `MetricsPort`. It is an outbound adapter, plain HTTP, never MCP.
-
-Argus never gets the Docker socket. It reaches Docker only through two exact-route gateways on Host T: a read gateway with a fixed GET allowlist, and a restart gateway that accepts one route, one allowlisted target and a mandatory action ID, and keeps a journal of every action.
+- **Evidence path:** the worker reads vm-166 through `argus-v18-tunnel`, an `autossh` container that forwards to vm-166's loopback services over SSH. The tunnel account may only forward to the listed ports.
+- **Trigger path:** alerts are **pulled**. Every 60 s the scheduler reads each host's Argus-owned Alertmanager (`/api/v2/alerts`) and creates incidents with the `fingerprint + startsAt` idempotency key. A firing alert on a target with an open incident is attached to it (correlation, ACR-0004); resolved alerts are recorded (ACR-0005). The push webhook remains for a future `private-network` profile.
+- **Monitoring heartbeat:** each host's monitoring has a heartbeat; while it is lost nothing on that host is resolved and the loss alarms (ACR-0009).
+- **No Docker socket for Argus.** Docker is read only through the read gateway's exact GET routes.
+- **Human access:** the API and Swagger on `127.0.0.1:18000` through an SSH tunnel, and the read-only UI on public HTTPS behind the `argus-v18-ui` Nginx edge (ACR-0011).
 
 ## Investigation flow
 
 ```text
-detect ─▶ recall ─▶ reason ─▶ act ──(read tool)──────────────────────────▶ reason
-   │                            ├─(conclude / escalate / budget)─────────▶ record
-   │                            └─(propose remediation)─▶ propose_action ─▶ request_approval ─▶ await_approval
-   ▼                                                                                          │
- record (no incident /                  precheck_action ◀──────────── approved ──────────────┤
-         undiagnosable)                      │ ok              denied / expired / cancelled ─▶ record
-                                             ▼
-                                        execute_write ─▶ verify ─▶ record
+detect ─▶ recall ─▶ investigate ⇄ act ──▶ record
+   │                       (one read per step,
+   │                        checkpoint after each)
+   └─ no class / stale ─▶ evidence_pack ─▶ record
 ```
 
-- **Detection first.** For alerts, manual checks and schedules, a healthy target ends the run with no model call. Stale or unavailable metrics fail closed as `undiagnosable`.
-- **Operator-reported symptoms.** An authenticated operator can describe a problem no alert reports (for example "the app cannot reach its database"). Argus investigates it even if no detector fires, but read-only: the symptom enters the context as evidence, remediation is not offered, and the token budget is half of the normal one. If a detector confirms a class during the run, the normal flow applies.
-- **Budgets are enforced in code**, not by the model: steps per incident, tokens per incident and a global daily cost.
-- **Context assembly** has a fixed budget per block, keeps provenance for every piece of evidence and drops blocks in a documented order. Nothing is truncated silently.
-- **One redactor** removes secrets from everything that goes to the model or to a view.
-- **The model decides through native tool calls.** Read tools come from the catalogue; three decision tools (`propose_remediation`, `conclude`, `escalate`) are never executed, only converted into typed decisions. Anything else is an invalid decision and costs a step.
+- **Detection first.** Signals are named templates (`config/signals.yaml`); the model never writes PromQL. Each series is checked for freshness.
+- **Budgets in code:** 8 steps and 2 reads per step per incident, a maximum per capability, and the LangGraph recursion limit derived from them.
+- **Native tool calling** (OpenAI Responses API). The model sees only its class's reads, with `target` restricted to the incident's scope (the target and its declared dependencies), plus `conclude` and `escalate`. Anything else is an invalid decision and costs a step.
+- **Untrusted text** inside evidence, reports and runbook passages is wrapped as data. One redactor removes secrets from everything that reaches the model, storage or a view.
 
-## Safety: write gate and human approval
+## Durability and processes
 
-- **Write gate, closed by default.** While closed, policy denies every write, the model is not offered a remediation tool, the worker holds no restart credential and the restart gateway is not running. Opening it is a reviewed deployment change, never a runtime toggle.
-- **Frozen proposals.** A remediation is an immutable proposal identified by a digest. The approver answers that exact digest; any change needs a new approval.
-- **Durable pause and resume.** The approval request leaves through an outbox, the answer is stored as a resume intent, and resuming is idempotent.
-- **Precheck before acting.** Just before the restart, Argus re-checks the digest, that the incident is still open, policy, the container identity, the evidence version and the expiry.
-- **Action ledger.** Every action is `attempting`, then `confirmed`, `failed` or `indeterminate`. An uncertain result is reconciled against the gateway journal. If it still cannot be established, the action stays `indeterminate`, the incident escalates and the target stays locked until a person releases it. There is never a second restart on assumption.
-- **Fresh verification.** Recovery counts only with a metric sample newer than the action.
+- **api** only records requests in Postgres; **worker** is the only process that investigates; **scheduler** creates checks and pulls alerts. None depends on another being alive.
+- The worker claims an incident with a lease. A worker that dies loses the lease and another run resumes from the **LangGraph checkpoint in Postgres**; a worker that cannot renew its lease stops its run.
+- PostgreSQL 16 is the system of record: incidents, evidence, audit, run events, alert occurrences, checkpoints. Versioned migrations, snapshot-consistent backups verified by an isolated restore.
 
-## Persistence, security and observability
+## Security
 
-- **PostgreSQL 16** holds intake, incidents, proposals, approvals, actions, audit and graph checkpoints. The runtime role cannot rewrite audit rows; the owner role is used only for versioned, checksum-verified migrations.
-- **Identities.** Bearer tokens carry a role (`viewer`, `operator`, `approver`, `service`) and approvers have a target scope. A caller who may not read an incident gets a 404, and the attempt is audited.
-- **Tool isolation.** Read tools run in a child process under its own UID, which is the only one able to read the read-gateway and probe credentials.
-- **Observability.** Argus exposes Prometheus metrics, writes structured JSON logs with the incident ID, and is watched by four alert rules on Host T. Langfuse tracing is not implemented yet. Telemetry never replaces audit.
+- **Humans** log in with a JWT (one user per developer). Tokens with `scope=read` are refused on every non-GET route; the public edge issues only read logins, audits and rate-limits failed logins.
+- **Tool isolation:** reads run in an MCP tools process under UID `argus-tools`, the only identity that can read the executor tokens (ACR-0002). Tokens rotate without a restart.
+- **Inspection policy:** file, journal and process reads are limited per target, with a built-in deny floor (secrets, keys, environment variables) the data cannot remove.
+- **Write gate closed:** `write_gate.open` must be empty; a non-empty list refuses startup. A standing test checks it in every build and on both VMs.
 
-## Current state (2026-09-30)
+## Observability
 
-| Area | State |
+Today: insert-only audit, run events and the incident timeline in the UI. In review: self-hosted Langfuse tracing of each run with filtered metadata only (ACR-0013). Planned: Argus's own `/metrics`, JSON logs with `incident_id`, alerts on Argus itself. Telemetry never replaces audit.
+
+## Accepted changes since 1.8.0
+
+| ACR | Change |
 |---|---|
-| Two-host deployment over WireGuard | done, 2026-09-29 |
-| Alert intake, correlation, scheduling policy | done |
-| Detectors and runbooks RB-002, RB-003 | done (RB-003 runbook in draft) |
-| Capability catalogue (13 read tools plus restart) over stdio MCP | done |
-| Human approval, action ledger, restart gateway with journal | done, behind the closed write gate |
-| Roles and per-role incident views | done |
-| Metrics, JSON logs, four alerts on Argus | done |
-| Evaluation framework (40 cases, thresholds) | done; runbook retrieval recall@3 is below its threshold |
-| RB-004 `dependency_unavailable` | pending |
-| Opening the write gate | pending the release criteria |
-| Langfuse tracing | not implemented yet |
-| Incident UI, watchdogs | pending |
+| ACR-0001 | Read-only tokens for the UI |
+| ACR-0002 | Tools process under its own UID, started through a sudo launcher |
+| ACR-0003 | Transport profiles; `restricted-ssh` pulls alerts from an Argus-owned Alertmanager (closes D-001) |
+| ACR-0004 | Alert correlation within the same episode |
+| ACR-0005 | Resolution of pulled alerts |
+| ACR-0007 | `confirm_then_reason` for `disk_pressure` |
+| ACR-0008 | A stopped writer is a suspect in disk pressure |
+| ACR-0009 | Monitoring heartbeat per host |
+| ACR-0011 | Read-only UI on public HTTPS (Nginx on vm-095:443) |
 
-Decisions behind this architecture, and the ones still open, are listed in [[Technical Decisions]].
+Proposed: ACR-0010 (a combined capability may read the incident's own timeline), ACR-0012 (the UI may start an investigation; argus_production#151), ACR-0013 (self-hosted Langfuse; argus_production#150 and #152) and ACR-0014 (host metrics for the UI; argus_production#151).

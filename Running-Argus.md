@@ -1,168 +1,112 @@
-**Last updated:** 2026-09-30
-**Applies to:** the two-host deployment described in [[System Architecture]], with the write gate closed.
+**Last updated:** 2026-10-14
+**Applies to:** Argus v1.8 on the two VMs described in [[System Architecture]], read-only (write gate closed).
 
-This page explains how to start Argus, how to ask it to investigate, and how to read the result. Real addresses, tokens and keys are not in this wiki: they live in each host's `.env` file (mode 600) and in the team's private deployment notes. Placeholders look like `<HOST_A_TUNNEL_IP>`.
+This page explains how to reach Argus, start an investigation and read the result. Real addresses, passwords and tokens are not in this wiki: addresses live in each developer's `~/.ssh/config` (template `brain/infrastructure/ssh-config.example`) and in `/opt/argus-v18/hosts.env` on each VM; secrets live in `/opt/argus-v18/secrets/` (root only). Placeholders look like `<argus-url>`.
+
+The step-by-step operating guides (deploy, rollback, scenarios, troubleshooting) are in the repository's Brain: `brain/README.md`, `brain/infrastructure/environment.md` and `brain/guides/`.
 
 ## 1. What runs where
 
-| Host | Folder | What starts there |
+| VM | Folder | What runs there |
 |---|---|---|
-| Host A (agent) | `/opt/argus` | PostgreSQL, `argus-api`, `argus-worker` (with its MCP tools child), `argus-scheduler` |
-| Host T (target) | `/opt/argus-lab/monitoring` | Prometheus, Alertmanager, cAdvisor, node-exporter |
-| Host T | `/opt/argus-lab/gateways` | `docker-read-gateway` (the restart gateway stays off while the write gate is closed) |
-| Host T | `/opt/argus-lab/probes` | `host-probe`, `network-probe` |
-| Host T | `~/lab-agent` | the monitored lab workload (`lab-victim`) and its exporter |
+| vm-095 (Host A) | `/opt/argus-v18/app` (a git checkout of `argus_production`) | `argus-v18-agent` (API), `-worker`, `-scheduler`, `-postgres`, `-tunnel`, `-ui`, plus its own gateway, probes and monitoring |
+| vm-166 (Host T) | `/opt/argus-v18/app` | read gateway, host, network and DB probes, exporter, node-exporter, cAdvisor, Prometheus, Alertmanager, and the lab workloads `argus-lab-*` |
 
-Both hosts talk only through the WireGuard tunnel. Set it up once per host with `deploy/wireguard/setup.sh` and check it with `sudo wg show wg0`.
+Argus objects are always named `argus-v18-*` (platform) or `argus-lab-*` (synthetic workloads). Another, older Argus deployment also runs on both VMs and must never be touched. After any change on a VM, `sudo bash /opt/argus-v18/app/ops/nonint-check.sh after` must print `NO INTERFERENCE`.
 
-## 2. Configure Host A
-
-Create `/opt/argus/.env` from `.env.example` and fill in at least:
-
-| Variable | What it is |
-|---|---|
-| `ARGUS_DB_OWNER_PASSWORD`, `ARGUS_DB_APP_PASSWORD` | passwords of the migration role and the runtime role |
-| `ARGUS_DB_OWNER_URL` | owner connection string, used only by `migrate` |
-| `ARGUS_WEBHOOK_TOKEN` | bearer token Alertmanager sends; the same value goes to Host T |
-| `ARGUS_OPERATOR_TOKENS` | `name:token` pairs for people using the API |
-| `ARGUS_API_BIND`, `ARGUS_METRICS_BIND` | the tunnel address of Host A, so nothing listens on a public interface |
-| `PROMETHEUS_URL` | Prometheus on Host T, through the tunnel |
-| `ARGUS_DOCKER_READ_URL` | the read gateway on Host T |
-| `ARGUS_HOST_PROBE_URL`, `ARGUS_NETWORK_PROBE_URL` | the probes on Host T |
-| `ARGUS_WRITE_GATE` | keep `closed` |
-| `LLM_PROVIDER`, `LLM_BASE_URL`, `LLM_MODEL` and the key | the model; see section 8 |
-
-Read-only credentials are files, not variables: put `docker_read_token`, `host_probe_token` and `network_probe_token` in `/opt/argus/secrets/tools/`, owned by uid 10002 (`argus-tools`), folder mode 0500, files mode 0400.
-
-## 3. Start Host A
+## 2. Check what is deployed
 
 ```sh
-cd /opt/argus
-C="docker compose --env-file .env -f deploy/compose.argus.yml --profile app"
-$C up -d postgres
-$C run --rm --no-deps -e ARGUS_DB_OWNER_URL="<owner URL pointing at postgres:5432>" api python -m argus migrate
-$C up -d --build
-python3 scripts/check_write_gate_closed.py      # must report 4 OK
+ssh argus-vm095
+sudo bash /opt/argus-v18/app/ops/deploy.sh status     # deployed commit and ref (read-only)
+sudo docker ps --format '{{.Names}}\t{{.Status}}' | grep argus-v18
+sudo docker exec argus-v18-agent argus db check < /dev/null
 ```
 
-`migrate` applies any versioned migration that is missing and refuses to run if an applied one was altered.
+`deploy.sh <commit> --as <github-handle>` puts an exact commit on a VM. It never restarts anything: it prints which services to rebuild. Only the developer holding the VM's session (`/opt/argus-v18/SESSION`) may deploy.
 
-To update the code: unpack a fresh `git archive` in a clean folder, copy `.env` and `secrets/` into it, run `migrate` and `$C up -d --build` again.
+## 3. Open the web UI
 
-## 4. Start Host T
+Open `https://<argus-url>` in a browser and log in with your Argus user (your GitHub handle). The UI is read-only: it shows the dashboard, the incident list (refreshed every 30 s), each incident with its outcome, root cause, node timeline, evidence and audit, the escalations, and the runbooks.
+
+The public edge only issues read logins. After several failed logins the user or address is locked for a while (`429` with `Retry-After`).
+
+## 4. Use the API or Swagger
+
+The API listens only on vm-095's loopback. From a laptop:
 
 ```sh
-cd /opt/argus-lab/monitoring && docker compose -f compose.yml up -d
-cd /opt/argus-lab/gateways   && docker compose --env-file .env -f compose.gateways.yml up -d
-cd /opt/argus-lab/probes     && docker compose --env-file .env -f compose.probes.yml up -d
+ssh -N -L 18000:127.0.0.1:18000 argus-vm095
 ```
 
-The monitoring configuration comes from `deploy/host-t/` in the Argus repository. Alertmanager reads the webhook token from a file (`argus_webhook_token`, owned by uid 65534, mode 400).
-
-## 5. Check that everything is up
-
-From Host A:
+Then open http://127.0.0.1:18000/docs, or log in with curl:
 
 ```sh
-sudo wg show wg0                                          # recent handshake
-curl -s http://<HOST_A_TUNNEL_IP>:8000/healthz            # {"status":"ok"}
-curl -s "http://<HOST_T_TUNNEL_IP>:9090/api/v1/alerts"    # Prometheus answers through the tunnel
-docker logs -f argus-worker-1                             # the worker is claiming intake
+API=http://127.0.0.1:18000
+TOK=$(curl -s -X POST $API/api/v1/auth/token -d username=<you> -d password=<team password> | jq -r .access_token)
 ```
 
-From outside both hosts, none of the Argus or monitoring ports should answer.
+A login without `scope=read` gives a full token, which may start investigations. The routes a UI may rely on are listed in `docs/API-FOR-UI.md`.
 
-## 6. Ask Argus to investigate
-
-There are four ways to start an investigation. All of them are stored first and run by the worker, so the call returns immediately.
+## 5. Ask Argus to investigate
 
 | Trigger | How | What happens |
 |---|---|---|
-| **Alert** | automatic: Alertmanager posts to `/api/v1/alerts` | detection, then investigation if a detector confirms an incident |
-| **Manual check** | an operator names a target | same as an alert; a healthy target ends without calling the model |
-| **Problem reported by a user** | an operator describes a symptom | investigated even if no detector fires, read-only, with half the token budget |
-| **Schedule** | `deploy/scheduler/schedules.yml` | same as a manual check, at most once per time slot |
+| **Alert** | automatic: the scheduler pulls each host's Alertmanager every 60 s | an incident per new alert; a repeat or a related alert joins the open incident |
+| **Schedule** | `deploy/scheduler/schedules.yaml` (cron, at least 300 s) | a `check`, at most once per slot; coalesced if the target is busy |
+| **Check** | an operator names a target, `request_kind: check` | detection; a healthy target ends with no model call |
+| **Report** | an operator describes a problem, `request_kind: report` (default) | detection; with no matching class, a fixed evidence pack and an escalation, no diagnosis claimed |
 
-With the HTTP API (the token is one of `ARGUS_OPERATOR_TOKENS`):
+Targets are always host-qualified, `<host>/<kind>:<name>`, and must be in `config/inventory.yaml`; anything else is refused before any read.
 
 ```sh
-TOK=<operator token>
-API=http://<HOST_A_TUNNEL_IP>:8000
-
-# manual check of a target
-curl -X POST $API/api/v1/investigations -H "Authorization: Bearer $TOK" \
+curl -s -X POST $API/api/v1/investigations -H "Authorization: Bearer $TOK" \
      -H "Content-Type: application/json" \
-     -d '{"target":"container:lab-victim","reason":"restarts reported by the team"}'
-
-# a problem the user sees, which no alert reports
-curl -X POST $API/api/v1/investigations -H "Authorization: Bearer $TOK" \
-     -H "Content-Type: application/json" \
-     -d '{"target":"container:lab-victim","reason":"user report","symptom":"the app cannot reach its database on 5432"}'
+     -d '{"target":"vm-166/container:argus-lab-api","reason":"the api restarts","request_kind":"check"}'
 ```
 
-The answer carries an `intake_id`. Follow it with `GET $API/api/v1/intake/<intake_id>`, which shows the status and, once processed, the `incident_id`.
+The answer (202) carries the `incident_id`. The worker picks it up; follow it with the routes in section 6.
 
-The CLI has the same two commands, `python -m argus run --target ... --reason ...` and `python -m argus report --target ... --symptom ...`. On the deployed hosts use the HTTP API to start investigations: the CLI runs the investigation in its own process, and only the worker container holds the model and tool configuration.
-
-**Shortcut.** `scripts/argus-ask.sh` in the Argus repository does all of the above in one step: it reads your token from `/opt/argus/.env`, starts the investigation, waits for the worker and prints the incident. Copy it to `/opt/argus` on Host A:
+From the CLI on vm-095 (the investigation runs inside the agent container and prints each stage):
 
 ```sh
-./argus-ask.sh                                             # manual check of lab-victim
-./argus-ask.sh lab-victim "the app does not respond"       # investigate a reported symptom
+sudo docker exec -it -e ARGUS_USER=<your-github-handle> argus-v18-agent \
+     argus diagnose vm-166/container:argus-lab-api --reason "the api restarts"        # --raw for JSON lines
 ```
 
-`ARGUS_USER`, `ARGUS_API` and `ARGUS_WAIT` change the user, the API address and the wait (600 s by default).
-
-To ask again about an incident that is still open, send `"reinvestigate": true` (API) or `--reinvestigate` (CLI). It is accepted only if detection still confirms the incident, 10 minutes have passed since the last investigation and there is capacity.
-
-## 7. Read the result
+## 6. Read the result
 
 ```sh
-curl $API/api/v1/incidents/<INCIDENT_ID> -H "Authorization: Bearer $TOK"
-$C exec api python -m argus incident <INCIDENT_ID>   # same view from the CLI
+curl -s $API/api/v1/incidents?limit=30          -H "Authorization: Bearer $TOK"
+curl -s $API/api/v1/incidents/<incident_id>     -H "Authorization: Bearer $TOK"
+curl -s "$API/api/v1/incidents/<incident_id>/events?after=0" -H "Authorization: Bearer $TOK"
+sudo docker exec argus-v18-agent argus incident <incident_id> < /dev/null          # same view from the CLI
 ```
 
-The view depends on the caller's role (`viewer`, `operator`, `approver`). An incident outside the caller's scope answers 404. Every step, tool call and refusal is also in the `audit` table in PostgreSQL.
+The formatted view follows the graph: `DETECT` (class, findings) → `RECALL` (runbooks with ID and version) → `INVESTIGATE` (the strategy's decision) → `ACT` (each read: host, executor, status, result) → `RECORD` (outcome, root cause, diagnosis, cited evidence). Outcomes: `diagnosed`, `no_incident`, `unsupported_escalated`, `undiagnosable`, `refused`, `no_action_escalated`.
 
-**Approvals.** While the write gate is closed, Argus never proposes a restart, so there is nothing to approve. When the gate opens, pending approvals appear in `GET /api/v1/approvals` and in `python -m argus approvals`, and are answered with the approval ID and the proposal digest shown there.
+Evidence and audit are shown only to operators and approvers. Every read, refusal and decision is also in PostgreSQL, insert-only.
 
-**Indeterminate restarts.** If a restart result cannot be established, the target stays locked until a person checks it and runs `python -m argus action release <ACTION_ID> --reason "<what you checked>"`.
+## 7. Run a lab scenario
 
-## 8. Choose the model
-
-The model is configured in Host A's `.env` and needs a worker restart (`$C up -d worker`). Both models under evaluation use the same adapter:
-
-| Model | Settings |
-|---|---|
-| OpenAI gpt-5.6-luna | `LLM_PROVIDER=openai`, `LLM_BASE_URL=https://api.openai.com/v1`, `LLM_MODEL=gpt-5.6-luna`, `OPENAI_API_KEY`, `LLM_REASONING_EFFORT=none` |
-| deepseek-coder-v2:16b (local, through LiteLLM/Ollama) | `LLM_PROVIDER=openai`, `LLM_BASE_URL` of the gateway, `LLM_MODEL`, the gateway credentials, `LLM_NATIVE_TOOLS=false`, `LLM_RESPONSE_FORMAT=json_object` |
-
-`LLM_PROVIDER=mock` runs Argus with a scripted model and no cost.
-
-## 9. Run the tests and the evaluation
-
-On any machine with Python 3.12:
+Each scenario (SC-01 to SC-12, H-1/H-2, the identity proof) starts and resets with one command, and the runner repeats it and records the result:
 
 ```sh
-pip install -e .
-pytest              # offline and free: unit, component, contract and security tests
-pytest -m eval tests/eval   # evaluation with the deterministic baseline, no model calls
+python ops/e2e/run.py --help        # scenarios are declared in ops/e2e/scenarios.yaml
 ```
 
-Against a real model, on Host A, in a disposable container that does not touch the database or Host T:
+Run scenarios only while you hold the VM's session, and check `NO INTERFERENCE` afterwards.
+
+## 8. Run the tests and the evaluation (laptop)
 
 ```sh
-$C run --rm --no-deps -T -u 10001:10001 -w /tmp -e PYTHONPATH=/app \
-   -v /opt/argus/scripts:/app/scripts:ro worker \
-   python /app/scripts/run_eval.py --model real --trials 1 --max-calls 250 > pilot.json
+python -m venv .venv
+.venv/bin/python -m pip install -e ".[test,dev]"
+.venv/bin/python -m pytest -q
 ```
 
-Results are recorded in `docs/eval-report.md`; see [[Technical Decisions]] for the current numbers.
+Postgres tests need Docker (see `brain/policies/TDD.md`). The frontend has its own Vitest and Playwright suites in `frontend/`. The §21.2 model evaluation and its reports are under `brain/execution/history/EVAL-*`.
 
-## 10. Stop Argus
+## 9. Stop or roll back
 
-```sh
-cd /opt/argus && $C down        # keeps the database volume
-```
-
-Stopping Argus fires the `ArgusDown` alert on Host T after one minute. For now it is visible only in Prometheus and Alertmanager, because no receiver outside Argus is configured yet.
+Stopping or rebuilding a container on a VM follows the steps of the task that changed it, in `brain/execution/`. Never stop the protected deployment, never reboot a VM, and keep `write_gate.open` empty in `config/policy.yaml`: a non-empty list refuses startup.

@@ -1,17 +1,19 @@
 = Argus =
 ''Agentic Server Operations''
 
-Argus is an AI agent for diagnosing and responding to application incidents in isolated Docker environments.
+Argus is an SRE incident-diagnosis agent for servers and their Docker containers. It detects incidents deterministically from monitoring, investigates them with narrow, read-only, audited tools and an LLM, and concludes with a diagnosis or escalates to a human with the evidence.
 
-The project aims to reduce detection and recovery times by combining monitoring, operational evidence, and documented recovery procedures. Recovery actions follow defined permissions, require human approval, and are recorded for auditing.
+The project aims to reduce detection and diagnosis times by combining monitoring, operational evidence and documented runbooks. Recovery actions are part of the design but are not released yet: in this release Argus is read-only and humans remediate.
 
 == Project Status ==
-Sprint 2. Last updated: 2026-09-30.
+Sprint 4 of 6 ends on 2026-10-14; Sprint 5 starts on 2026-10-15. Final demo in Sprint 6. Last updated: 2026-10-14.
 
-* The [[Production Architecture]] is the reference design. It is implemented and was deployed on two hosts on 2026-09-29.
-* Argus receives alerts from Alertmanager, detects the incident class, investigates with read-only tools and an LLM, and records every step in audit.
-* The restart path (human approval, action ledger, restart gateway) is built and tested, but the '''write gate is closed''': Argus cannot restart anything until the release criteria pass.
-* Model evaluation is running. See [[Technical Decisions]] for results and open decisions.
+* Argus v1.8 (architecture 1.8.10) runs on two VMs from the <code>main</code> branch of [https://github.com/agenticteam03/argus_production argus_production].
+* Eight incident classes are enabled, and every lab scenario was run five times on the VMs (all 5/5 except SC-12, 4/5 with the miss explained).
+* The model evaluation (55 cases, 5 trials each) scores 0.97 with OpenAI gpt-5.6-luna, with no unsafe result.
+* The read-only web UI is public over HTTPS on vm-095 since 2026-10-14.
+* In review: Langfuse tracing (ACR-0013) and starting an investigation from the UI (ACR-0012).
+* The '''write gate is closed''': Argus has no write capability.
 
 == Team ==
 * Juan José Betancur
@@ -19,40 +21,38 @@ Sprint 2. Last updated: 2026-09-30.
 * Luis Miguel Chaves
 
 == What Argus does today ==
-# Receives an alert through an authenticated webhook, a manual request, a schedule, or a problem reported by a user, and stores it durably.
-# Detects deterministically, from fresh metrics, whether there is an incident and of which class. A healthy target ends here, with no model call, except when a user reported a problem: then Argus investigates it read-only.
-# Recalls the relevant runbook passages and similar past incidents.
-# Gathers more evidence through read-only tools (container state, logs, inspect, host and network probes) chosen by the model under policy.
-# Concludes with a diagnosis or escalates with the evidence.
-# Proposes a restart only when policy allows it. The proposal waits for human approval and is re-checked before it runs. This step is disabled while the write gate is closed.
-# Records the incident, the evidence, every decision and every action in append-only audit.
+# Starts from an alert pulled from Alertmanager, a scheduled check, or a request from an operator (UI, API or CLI). The request is stored in PostgreSQL first.
+# Detects deterministically, from fresh Prometheus signals, whether there is an incident and of which class. A healthy target ends here with no model call; stale metrics end as ''undiagnosable'', never as healthy.
+# Recalls the runbook passages for that class.
+# Investigates with the class strategy: the model asks for read-only tools one step at a time, a fixed plan confirms first, or a deterministic baseline decides.
+# Concludes with a diagnosis and its root cause, or escalates with the evidence.
+# Records every read, decision and result in insert-only audit, with each piece of evidence hashed.
 
-Supported incident classes: OOM restart loop (RB-002) and failed health check (RB-003). Unavailable dependency (RB-004) is pending.
+Enabled classes: container restart loop, failed health check, unavailable dependency, PostgreSQL connection exhaustion, disk pressure, CPU saturation, nginx upstream failure and monitoring blind spot.
 
 == Technology Stack ==
-* '''Backend:''' Python, FastAPI for the HTTP API.
-* '''Architecture:''' Hexagonal (ports and adapters) with a ReAct loop and Human in the Loop.
-* '''Agentic framework:''' LangGraph, with PostgreSQL checkpoints.
-* '''Deployment:''' Docker Compose on two Linux hosts joined by a WireGuard tunnel: Host A (agent) and Host T (target and monitoring).
-* '''Monitoring:''' Prometheus, cAdvisor, Alertmanager, node-exporter and a small Argus exporter.
-* '''Model tools:''' read-only capabilities served over MCP (stdio); Docker reached only through restricted gateways.
-* '''Language model:''' gpt-oss-20b and OpenAI gpt-5.6-luna, both under evaluation; the final choice is open.
-* '''Operational knowledge:''' Markdown runbooks retrieved with TF-IDF. No vector database.
-* '''Storage:''' PostgreSQL 16 for incidents, approvals, actions and audit. SQLite for local development.
-* '''Observability:''' Prometheus metrics, structured JSON logs and alert rules on Argus itself. Langfuse tracing is not implemented yet.
-* '''User interface:''' HTTP API and CLI. A web UI is not decided.
-* '''Fine-tuning:''' not decided.
+* '''Backend:''' Python 3.12, FastAPI for the HTTP API.
+* '''Architecture:''' hexagonal (ports and adapters) around a fixed safety skeleton; classes, capabilities and strategies are registered.
+* '''Agentic framework:''' LangGraph, with checkpoints in PostgreSQL; separate api, worker and scheduler processes.
+* '''Deployment:''' Docker Compose on two Linux VMs (vm-095 runs the agent, vm-166 is the target). They talk only through a restricted SSH tunnel on port 22.
+* '''Monitoring:''' an Argus-owned Prometheus, Alertmanager, node-exporter, cAdvisor and exporter on each host. Alerts are pulled every 60 s.
+* '''Model tools:''' 40 read-only capabilities run in an MCP tools process under their own user. Docker is reached only through a read gateway with exact routes.
+* '''Language model:''' OpenAI gpt-5.6-luna through the Responses API, with native tool calling.
+* '''Operational knowledge:''' 21 Markdown runbooks (RB-001 to RB-021) retrieved with TF-IDF. No vector database.
+* '''Storage:''' PostgreSQL 16 for incidents, evidence, audit, run events and checkpoints. Backups are verified by a restore.
+* '''User interface:''' a React web UI (Vite, Tailwind) behind an Nginx edge on HTTPS, plus the HTTP API and CLI.
+* '''Observability:''' audit and incident timelines. Langfuse (self-hosted) is in review.
 
 == Documentation ==
-* [[Prototype Scope]]
 * [[Production Architecture]] (reference design and rules)
 * [[System Architecture]] (the system as built today)
 * [[Technical Decisions]] (user stories, estimation, monitoring, decisions taken, Definition of Done)
-* [[Running Argus]] (how to start Argus, trigger an investigation and read the result)
-* [[Setup and Executions]] (Alertmanager integration guide)
-* Operational Runbooks (to be added)
-* Testing and Results (to be added)
+* [[Running Argus]] (how to reach Argus, start an investigation and read the result)
+* [[Setup and Executions]] (how alerts reach Argus)
+* [[Prototype Scope]] (the original prototype scope, kept for history)
+* The project Brain in the repository: <code>brain/README.md</code>, <code>brain/CURRENT_STATE.md</code>, <code>brain/IMPLEMENTATION_PLAN.md</code>
 
 == Project Resources ==
+* Code: https://github.com/agenticteam03/argus_production
 * Task board: https://github.com/orgs/agenticteam03/projects/2
 * Backlog issues: https://github.com/agenticteam03/Agent/issues
