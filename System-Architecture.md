@@ -7,6 +7,7 @@ This page shows the system as it runs today. The rules behind it are in [[Produc
 ## System flow
 
 Solid lines run today. Dotted lines are in review (Langfuse tracing, starting an investigation from the UI).
+The worker's exact LangGraph node topology is shown in [The investigation graph](#the-investigation-graph) below.
 
 ```mermaid
 flowchart TD
@@ -82,11 +83,24 @@ flowchart TD
 
 ## The investigation graph
 
-```text
-START → detect ─┬─ check, no class ───────────────────────────────────────▶ record → END
-                ├─ report with no class, or stale metrics ─▶ evidence_pack ─▶ record
-                └─ class found ─▶ recall ─▶ investigate ⇄ act ─────────────▶ record
+```mermaid
+flowchart TD
+    START([START]) --> detect
+    detect -.-> recall
+    detect -.-> evidence_pack
+    detect -.-> record
+    recall --> investigate
+    investigate -.-> act
+    investigate -.-> investigate
+    investigate -.-> record
+    act -.-> act
+    act -.-> investigate
+    evidence_pack -.-> evidence_pack
+    evidence_pack -.-> record
+    record --> END([END])
 ```
+
+This diagram is the topology exported from Argus's compiled `GraphRunner.graph` with LangGraph's `get_graph().draw_mermaid()`. Unlike the dotted lines in the system flow above, **dotted arrows here are conditional routes implemented today**; solid arrows are unconditional. The diagram shows every permitted transition, not the path taken by a particular incident. An incident's run events record its actual node sequence, and the worker checkpoints the graph after each completed node so an interrupted investigation can resume.
 
 - **detect** asks Prometheus for the class signals and runs pure detectors. Stale data gives `undiagnosable`, never "healthy".
 - **recall** retrieves runbook passages (TF-IDF) for the class and its branches, recording version and hash.
