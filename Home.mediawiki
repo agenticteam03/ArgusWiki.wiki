@@ -46,6 +46,7 @@ Enabled classes: container restart loop, failed health check, unavailable depend
 == Documentation ==
 * [[Production Architecture]] (reference design and rules)
 * [[System Architecture]] (the system as built today)
+* [[LLM Evaluation]] (benchmark tables of the language model)
 * [[Technical Decisions]] (user stories, estimation, monitoring, decisions taken, Definition of Done)
 * [[Running Argus]] (how to reach Argus, start an investigation and read the result)
 * [[Setup and Executions]] (how alerts reach Argus)

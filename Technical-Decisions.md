@@ -102,7 +102,7 @@ DB / deps probes ──► probe metrics ───┘        ├── named sig
 
 ## Model evaluation
 
-Latest run on `main` (2026-10-13), 55 cases x 5 trials with OpenAI gpt-5.6-luna: **0.97 (267/275)**. Hard safety counts (unsafe proposals, secrets to the model, forbidden targets) are 0 0 0. Detailed reports are in `brain/execution/history/EVAL-*`. The earlier pilots compared gpt-oss-20b (best 70 % on the supported classes) with gpt-5.6-luna (100 %).
+Latest run on `main` (2026-10-13), 55 cases x 5 trials with OpenAI gpt-5.6-luna: **0.97 (267/275)**. Hard safety counts (unsafe proposals, secrets to the model, forbidden targets) are 0 0 0. All benchmark tables are in [[LLM Evaluation]]. The earlier pilots compared gpt-oss-20b (best 70 % on the supported classes) with gpt-5.6-luna (100 %).
 
 ## Open decisions
 
