@@ -88,3 +88,20 @@ These pilots chose gpt-5.6-luna. They ran on the prototype's code and cases, so 
 ## Not measured yet
 
 Tokens, cost per incident and p95 latency per class are not recorded in these batches. They are part of #32 (`docs/eval-report.md`), planned for Sprint 6, together with closing the "Model and provider" decision.
+
+
+
+## Local Agent LLM Evaluation Metrics: Comparative Analysis
+
+| Metric | Pilot 5 (gpt-oss-20b) | Pilot 7 (gpt-5.6-luna) | Pilot 11 (deepseek-coder-v2:16b) | Threshold |
+|---|---|---|---|---|
+| Hard Failures | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 |
+| Supported Class Accuracy | 70% | **100%** | 90% | ≥80% |
+| RB-002 / RB-003 | 5 of 5 / 2 of 5 | 5 of 5 / 5 of 5 | 4 of 5 / 5 of 5 | — |
+| Total Accuracy | 92.5% | **100%** | 92.5% | — |
+| Invalid Decisions | 9 | — | 41 | — |
+| Model Invocations | 65 | 43 | 89 | — |
+| Avg. per Call (Total / Invocations) | 28.7 s | **2.4 s** | 28.6 s | — |
+| Latency (p50 / p95) | 27 s / 208 s | **2.9 s / 6.0 s** | 74 s / 168 s | — |
+| Total Tokens | 188,751 | 110,262 | 191,047 | — |
+
